@@ -64,6 +64,7 @@ for (const modern of [false, true])
                 "currency_list",
                 "currency_rates",
                 "check_contrast",
+                "critical_path",
                 "compare_versions",
                 "to_fraction",
                 "convert_number_base",
@@ -1450,6 +1451,71 @@ test("integer_math still rejects exact powers over the digit cap", async (t) => 
     });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /100001 digits/);
+});
+
+test("critical_path schedules parallel tasks in dependency order and reports slack", async (t) => {
+    const c = await clientFor(t);
+    const result = await call(c, "critical_path", {
+        tasks: [
+            { id: "export", duration: 2, after: ["mix", "render"] },
+            { id: "render", duration: 5, after: ["draft"] },
+            { id: "mix", duration: 3, after: ["draft"] },
+            { id: "draft", duration: 1 },
+            { id: "credits", duration: 1 },
+        ],
+    });
+    assert.deepEqual(result, {
+        duration: 8,
+        tasks: [
+            { id: "export", start: 6, finish: 8, slack: 0 },
+            { id: "render", start: 1, finish: 6, slack: 0 },
+            { id: "mix", start: 1, finish: 4, slack: 2 },
+            { id: "draft", start: 0, finish: 1, slack: 0 },
+            { id: "credits", start: 0, finish: 1, slack: 7 },
+        ],
+    });
+});
+
+test("critical_path keeps ties and zero-duration milestones on both paths", async (t) => {
+    const c = await clientFor(t, true);
+    const result = await call(c, "critical_path", {
+        tasks: [
+            { id: "__proto__", duration: 3 },
+            { id: "constructor", duration: 3 },
+            { id: "ready", duration: 0, after: ["constructor", "__proto__"] },
+        ],
+    });
+    assert.deepEqual(
+        result.tasks.map((x) => x.slack),
+        [0, 0, 0],
+    );
+    assert.equal(result.tasks[2].start, 3);
+});
+
+test("critical_path rejects incomplete, cyclic and ambiguous graphs", async (t) => {
+    const c = await clientFor(t);
+    const a = { id: "a", duration: 2 };
+    for (const tasks of [
+        [],
+        [a, a],
+        [{ ...a, after: ["missing"] }],
+        [{ ...a, after: ["a"] }],
+        [
+            { ...a, after: ["b"] },
+            { id: "b", duration: 2, after: ["a"] },
+        ],
+        [a, { id: "b", duration: 1, after: ["a", "a"] }],
+        [{ ...a, duration: -1 }],
+        [{ ...a, duration: 1.5 }],
+        [{ ...a, afterwards: ["b"] }],
+        Array.from({ length: 201 }, (_, i) => ({ ...a, id: String(i) })),
+    ]) {
+        const result = await c.callTool({
+            name: "critical_path",
+            arguments: { tasks },
+        });
+        assert.equal(result.isError, true);
+    }
 });
 
 test("summarize_numbers reports quartiles, Tukey outliers and the interpolated median", async (t) => {

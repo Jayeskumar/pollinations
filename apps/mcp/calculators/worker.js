@@ -7,6 +7,7 @@ import { checksumTools } from "./tools/checksum.js";
 import { colorTools } from "./tools/color.js";
 import { combinatoricsTools } from "./tools/combinatorics.js";
 import { contrastTools } from "./tools/contrast.js";
+import { criticalTools } from "./tools/critical.js";
 import { currencyTools } from "./tools/currency.js";
 import { diffTools } from "./tools/diff.js";
 import { encodingTools } from "./tools/encoding.js";
@@ -64,6 +65,7 @@ const handler = createMcpHandler(
             ...expressionTools,
             ...factorTools,
             ...modularTools,
+            ...criticalTools,
             ...combinatoricsTools,
             ...checksumTools,
             ...identityTools,
