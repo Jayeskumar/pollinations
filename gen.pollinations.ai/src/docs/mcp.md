@@ -231,6 +231,12 @@ Pollinations saves sources as `input0`, `input1`, and so on. Reference those
 exact names in arguments, such as `["-i", "input0", "-vf", "scale=1280:-2"]`.
 Omit the `ffmpeg` executable, source URLs, and output path.
 
+Use `detectScenes` with one public HTTPS video URL in `source` to find likely
+hard cuts before trimming. The optional `threshold` is a percentage from 1 to
+100 (default 10). Lower values report smaller changes. The `timesSeconds` array
+contains up to 256 cut times relative to the first video frame. If the scan
+found more cuts, `truncated` is true. No output video is uploaded.
+
 Limits per call: each input and the output can be at most 100 MiB, and combined
 inputs must fit in 3,895,142,400 bytes (4,000,000,000 bytes minus one output
 slot). A call accepts at most 128 sources and 512 argument entries (each up to

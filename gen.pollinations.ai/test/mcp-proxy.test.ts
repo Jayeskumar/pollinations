@@ -86,7 +86,7 @@ test("limits FFmpeg calls per account across its keys and separately per account
             (await toolCall("ffmpeg", second.key, "probeMedia")).status,
         ).toBe(200);
     }
-    const limited = await toolCall("ffmpeg", second.key, "runFfmpeg");
+    const limited = await toolCall("ffmpeg", second.key, "detectScenes");
     expect(limited.status).toBe(429);
     expect(limited.headers.get("Retry-After")).toBe("60");
     expect((await toolCall("ffmpeg", other.key, "runFfmpeg")).status).toBe(200);

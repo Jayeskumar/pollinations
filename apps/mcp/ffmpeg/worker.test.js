@@ -9,7 +9,7 @@ import {
     FFMPEG_MCP_PRICE_PER_SECOND,
     MCP_USAGE_HEADERS,
 } from "../../../shared/registry/mcp.ts";
-import { runFfmpeg, runFfprobe } from "./container-runtime.js";
+import { detectScenes, runFfmpeg, runFfprobe } from "./container-runtime.js";
 import { FFMPEG_MAX_MEDIA_BYTES, FFMPEG_MAX_RUN_MS } from "./ffmpeg.js";
 import { createWorker } from "./worker.js";
 
@@ -18,6 +18,7 @@ const SECOND_SOURCE = "https://media.pollinations.ai/second-source";
 
 function createHarness(options = {}) {
     const calls = {
+        scenes: [],
         run: [],
         probe: [],
         upload: [],
@@ -26,6 +27,18 @@ function createHarness(options = {}) {
         sourceFetches: [],
     };
     const container = {
+        async detectScenes(input, threshold, deadlineMs) {
+            calls.deadlineMs = deadlineMs;
+            await new Response(input).arrayBuffer();
+            calls.scenes.push(threshold);
+            return (
+                options.sceneResult ?? {
+                    ok: true,
+                    timesSeconds: [1, 2.5],
+                    truncated: false,
+                }
+            );
+        },
         async run(inputs, args, outputExtension, deadlineMs) {
             calls.deadlineMs = deadlineMs;
             calls.run.push({
@@ -132,6 +145,47 @@ async function connect(worker, env, calls) {
     await client.connect(transport);
     return client;
 }
+
+test("detectScenes reads cut times and bounds the result", async () => {
+    let stdout = "frame:0 pts:1250 pts_time:1.25\nlavfi.scd.time=1.25\n";
+    const runtime = {
+        async exec(command) {
+            if (command[3] === "tee") return { exitCode: 0 };
+            assert.equal(command[3], "ffmpeg");
+            assert.equal(command[command.indexOf("-frames:v") + 1], "257");
+            assert.match(
+                command[command.indexOf("-vf") + 1],
+                /scdet=threshold=12:/,
+            );
+            return { exitCode: 0, stdout: new Blob([stdout]).stream() };
+        },
+    };
+    const detect = () =>
+        detectScenes(runtime, new Blob([]).stream(), 12, Date.now() + 1_000);
+    assert.deepEqual(await detect(), {
+        ok: true,
+        timesSeconds: [1.25],
+        truncated: false,
+    });
+    stdout = "";
+    assert.deepEqual(await detect(), {
+        ok: true,
+        timesSeconds: [],
+        truncated: false,
+    });
+    stdout = "lavfi.scd.time=NOPTS\n";
+    assert.equal((await detect()).ok, false);
+    stdout = Array.from(
+        { length: 256 },
+        (_, i) => `lavfi.scd.time=${i + 1}\n`,
+    ).join("");
+    assert.equal((await detect()).truncated, false);
+    stdout += "lavfi.scd.time=257\n";
+    const cuts = await detect();
+    assert.equal(cuts.timesSeconds.length, 256);
+    assert.equal(cuts.timesSeconds.at(-1), 256);
+    assert.equal(cuts.truncated, true);
+});
 
 test("runs FFmpeg in the input directory and reports the file size limit", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
@@ -282,7 +336,7 @@ test("serves stateless MCP without caller credentials", async () => {
     const tools = (await client.listTools()).tools;
     assert.deepEqual(
         tools.map(({ name }) => name),
-        ["runFfmpeg", "probeMedia"],
+        ["runFfmpeg", "detectScenes", "probeMedia"],
     );
     for (const tool of tools) {
         assert.ok(
@@ -301,6 +355,60 @@ test("serves stateless MCP without caller credentials", async () => {
         ),
         false,
     );
+    await client.close();
+});
+
+test("detectScenes returns timestamps without uploading a render and reports usage", async () => {
+    const { calls, env, worker } = createHarness();
+    const client = await connect(worker, env, calls);
+    const result = await client.callTool({
+        name: "detectScenes",
+        arguments: { source: SOURCE },
+    });
+    assert.deepEqual(JSON.parse(result.content[0].text), {
+        source: SOURCE,
+        threshold: 10,
+        timesSeconds: [1, 2.5],
+        truncated: false,
+    });
+    assert.deepEqual(calls.scenes, [10]);
+    assert.equal(calls.destroy, 1);
+    assert.equal(calls.upload.length, 0);
+    const { headers } = calls.responses.at(-1);
+    assert.equal(headers.get(MCP_USAGE_HEADERS.tool), "detectScenes");
+    assert.ok(headers.has(MCP_USAGE_HEADERS.cost));
+    await client.close();
+});
+
+test("detectScenes rejects invalid requests before fetching and bills native errors", async () => {
+    const { calls, env, worker } = createHarness({
+        sceneResult: { ok: false, stderr: "No video stream" },
+    });
+    const client = await connect(worker, env, calls);
+    for (const args of [
+        { source: "http://example.com/video" },
+        { source: SOURCE, threshold: 0 },
+        { source: SOURCE, threshold: 101 },
+        { source: SOURCE, threshold: "10" },
+    ]) {
+        const result = await client.callTool({
+            name: "detectScenes",
+            arguments: args,
+        });
+        assert.equal(result.isError, true);
+    }
+    assert.equal(calls.sourceFetches.length, 0);
+    const error = await client.callTool({
+        name: "detectScenes",
+        arguments: { source: SOURCE, threshold: 12.5 },
+    });
+    assert.equal(error.isError, true);
+    assert.deepEqual(calls.scenes, [12.5]);
+    assert.equal(
+        calls.responses.at(-1).headers.get(MCP_USAGE_HEADERS.status),
+        "422",
+    );
+    assert.equal(calls.destroy, 1);
     await client.close();
 });
 

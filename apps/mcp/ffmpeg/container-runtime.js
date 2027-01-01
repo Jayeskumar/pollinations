@@ -53,6 +53,62 @@ async function saveInputs(runtime, inputs, deadlineMs) {
     }
 }
 
+// sc_pass forwards only cuts. Read one extra frame to distinguish a full
+// result from a truncated one without scanning the remainder of the video.
+const MAX_CUTS = 256;
+
+export async function detectScenes(runtime, input, threshold, deadlineMs) {
+    const saveError = await saveInputs(runtime, [input], deadlineMs);
+    if (saveError) return { ok: false, stderr: saveError };
+
+    const process = await execBounded(
+        runtime,
+        deadlineMs,
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            `${WORK_DIR}/input0`,
+            "-map",
+            "0:V:0",
+            "-vf",
+            `setpts=PTS-STARTPTS,scdet=threshold=${threshold}:sc_pass=1,metadata=mode=print:key=lavfi.scd.time:file=-`,
+            "-frames:v",
+            String(MAX_CUTS + 1),
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "null",
+            "-",
+        ],
+        { cwd: WORK_DIR },
+    );
+    const [exitCode, stdout, stderr] = await Promise.all([
+        process.exitCode,
+        decodeStream(process.stdout, MAX_PROBE_OUTPUT_LENGTH),
+        decodeStream(process.stderr),
+    ]);
+    if (exitCode !== 0)
+        return { ok: false, stderr: stderr || "Scene detection failed" };
+
+    const cuts = Array.from(
+        stdout.matchAll(/^lavfi\.scd\.time=(.*)$/gm),
+        (match) => Number(match[1]),
+    );
+    if (!cuts.every(Number.isFinite))
+        return {
+            ok: false,
+            stderr: "FFmpeg returned an invalid scene timestamp",
+        };
+    return {
+        ok: true,
+        timesSeconds: cuts.slice(0, MAX_CUTS),
+        truncated: cuts.length > MAX_CUTS,
+    };
+}
+
 export async function runFfmpeg(
     runtime,
     waitUntil,

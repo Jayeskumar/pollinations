@@ -1,8 +1,17 @@
 import { Container } from "@cloudflare/containers";
-import { runFfmpeg, runFfprobe } from "./container-runtime.js";
+import { detectScenes, runFfmpeg, runFfprobe } from "./container-runtime.js";
 
 export class FfmpegContainer extends Container {
     enableInternet = false;
+
+    async detectScenes(input, threshold, deadlineMs) {
+        const runtime = this.ctx.container;
+        if (!runtime.running) {
+            await this.start({ enableInternet: false });
+        }
+
+        return detectScenes(runtime, input, threshold, deadlineMs);
+    }
 
     async run(inputs, args, outputExtension, deadlineMs) {
         const runtime = this.ctx.container;

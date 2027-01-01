@@ -242,7 +242,7 @@ const perItemToolCosts: Partial<
 // receipt's adjustment ID or trust a tool registered on a different server.
 const meteredTools: Partial<Record<string, ReadonlySet<string>>> = {
     composio: COMPOSIO_ROUTER_TOOLS,
-    ffmpeg: new Set(["runFfmpeg", "probeMedia"]),
+    ffmpeg: new Set(["runFfmpeg", "probeMedia", "detectScenes"]),
     visuals: new Set(["renderChart", "renderDiagram", "renderTable"]),
 };
 

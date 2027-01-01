@@ -315,6 +315,47 @@ function buildServer(env, dependencies, reportUsage) {
         (params) => runTool(params, env, dependencies, reportUsage),
     );
     server.registerTool(
+        "detectScenes",
+        {
+            description: `Find likely hard cuts on the first video stream with FFmpeg scdet. Returns up to 256 timestamps in timesSeconds, relative to the first video frame, and truncated if more cuts were detected. Maximum input size is 100 MiB. Download and processing share a deadline of ${FFMPEG_MAX_RUN_MS / 1000} seconds. Billed at $${FFMPEG_COST_PER_SECOND.toFixed(8)} per active second.`,
+            inputSchema: z.object({
+                source: sourceUrl.describe("Public HTTPS URL of the video."),
+                threshold: z
+                    .number()
+                    .min(1)
+                    .max(100)
+                    .default(10)
+                    .describe(
+                        "Scene change threshold in percent. Lower values detect smaller changes.",
+                    ),
+            }),
+        },
+        async ({ source, threshold }) => {
+            const { timesSeconds, truncated } = await inContainer(
+                "detectScenes",
+                [source],
+                env,
+                dependencies,
+                reportUsage,
+                (container, [input], deadlineMs) =>
+                    container.detectScenes(input, threshold, deadlineMs),
+            );
+            return {
+                content: [
+                    {
+                        type: "text",
+                        text: JSON.stringify({
+                            source,
+                            threshold,
+                            timesSeconds,
+                            truncated,
+                        }),
+                    },
+                ],
+            };
+        },
+    );
+    server.registerTool(
         "probeMedia",
         {
             description: `Inspect public HTTPS media with ffprobe and return its format and stream metadata (duration, codec, resolution, bitrate, frame rate) as JSON. Use before runFfmpeg to confirm duration or dimensions instead of guessing them. Maximum input size is 100 MiB. Download and processing share a deadline of ${FFMPEG_MAX_RUN_MS / 1000} seconds. Billed at $${FFMPEG_COST_PER_SECOND.toFixed(8)} per active second.`,
