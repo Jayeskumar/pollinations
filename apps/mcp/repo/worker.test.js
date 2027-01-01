@@ -373,3 +373,53 @@ test("search_code links to the whole file when GitHub is too slow for line numbe
         `https://github.com/pollinations/pollinations/blob/${sha}/a.js`,
     );
 });
+
+test("read_file finds literal text beyond the first 400 lines with context", async (t) => {
+    const lines = Array.from({ length: 490 }, (_, i) => String(i + 1));
+    lines[407] = "aXb";
+    lines[409] = "A.B";
+    lines[419] = lines[449] = "call a.b()";
+    mock.method(
+        globalThis,
+        "fetch",
+        async () => new Response(lines.join("\n")),
+    );
+    const c = await client(t, {});
+    const read = async (range) =>
+        value(
+            await c.callTool({
+                name: "read_file",
+                arguments: { path: "src/app.js", find: "a.b", ...range },
+            }),
+        );
+    assert.deepEqual(await read({}), {
+        path: "src/app.js",
+        matchLine: 420,
+        startLine: 410,
+        endLine: 430,
+        totalLines: 490,
+        content: lines.slice(409, 430).join("\n"),
+        url: "https://github.com/pollinations/pollinations/blob/main/src/app.js#L410-L430",
+    });
+    const next = await read({ startLine: 448, endLine: 450 });
+    assert.equal(next.matchLine, 450);
+    assert.equal(next.content, "448\n449\ncall a.b()");
+});
+
+test("read_file rejects invalid needles and reports absent matches within bounds", async (t) => {
+    mock.method(globalThis, "fetch", async () => new Response("one\ntwo\n"));
+    const c = await client(t, {});
+    for (const args of [
+        { find: "one", startLine: 2 },
+        { find: "two", endLine: 1 },
+        { find: "" },
+        { find: "one\ntwo" },
+        { find: "x".repeat(257) },
+    ]) {
+        const result = await c.callTool({
+            name: "read_file",
+            arguments: { path: "a.js", ...args },
+        });
+        assert.equal(result.isError, true);
+    }
+});

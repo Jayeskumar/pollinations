@@ -64,7 +64,10 @@ explicitly; narrow the query when asked.
 Pollinations Repo searches and file reads are free with a Pollinations key. Search matches both
 meaning and exact names over an index of `main` that updates every 6 hours;
 each result links to the commit it was indexed from. `read_file` returns at
-most 400 lines per call.
+most 400 lines per call. To locate exact text within a file, pass a case-sensitive
+single-line literal in `find`. The result includes `matchLine` and up to 10 lines
+on each side within the requested range. To continue, set `startLine` to one
+past the previous match.
 
 Send the key with every request:
 

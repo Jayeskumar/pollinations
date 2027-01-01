@@ -185,7 +185,7 @@ async function fetchText(path, ref, maxBytes, signal) {
     }
 }
 
-async function readFile({ path, startLine, endLine }) {
+async function readFile({ path, startLine, endLine, find }) {
     const text = await fetchText(path, "main", MAX_FILE_BYTES);
     const lines = text.split("\n");
     // A final newline ends the last line; it does not start another one.
@@ -196,18 +196,33 @@ async function readFile({ path, startLine, endLine }) {
         );
     if (endLine !== undefined && endLine < startLine)
         throw new Error("endLine must not be before startLine.");
+    const last = Math.min(endLine ?? lines.length, lines.length);
+    let matchLine;
+    if (find !== undefined) {
+        for (let i = startLine; i <= last; i++) {
+            if (lines[i - 1].includes(find)) {
+                matchLine = i;
+                break;
+            }
+        }
+        if (matchLine === undefined)
+            throw new Error(
+                `No matching line in ${path} between lines ${startLine} and ${last}.`,
+            );
+    }
+    const first = matchLine ? Math.max(startLine, matchLine - 10) : startLine;
     const end = Math.min(
-        endLine ?? Number.POSITIVE_INFINITY,
-        startLine + MAX_LINES - 1,
-        lines.length,
+        last,
+        matchLine ? matchLine + 10 : first + MAX_LINES - 1,
     );
     return {
         path,
-        startLine,
+        matchLine,
+        startLine: first,
         endLine: end,
         totalLines: lines.length,
-        url: `${fileUrl(path, "main")}#L${startLine}-L${end}`,
-        content: lines.slice(startLine - 1, end).join("\n"),
+        url: `${fileUrl(path, "main")}#L${first}-L${end}`,
+        content: lines.slice(first - 1, end).join("\n"),
     };
 }
 
@@ -280,9 +295,18 @@ function buildServer(env, reportUsage) {
     server.registerTool(
         "read_file",
         {
-            description: `Read lines of a file in pollinations/pollinations on main, at most ${MAX_LINES} lines per call. Line numbers start at 1.`,
+            description: `Read lines of a file in pollinations/pollinations on main, at most ${MAX_LINES} lines per call. Line numbers start at 1. Set find to return the first matching line number and up to 10 lines on either side within the requested range.`,
             inputSchema: z.object({
                 path: repoPath,
+                find: z
+                    .string()
+                    .min(1)
+                    .max(256)
+                    .regex(/^[^\r\n]+$/)
+                    .optional()
+                    .describe(
+                        "Case-sensitive, single-line literal text. Set startLine to the previous matchLine + 1 to find the next match.",
+                    ),
                 startLine: z.number().int().min(1).default(1),
                 endLine: z.number().int().min(1).optional(),
             }),
