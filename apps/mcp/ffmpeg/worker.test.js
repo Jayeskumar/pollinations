@@ -49,9 +49,10 @@ function createHarness(options = {}) {
                 }
             );
         },
-        async probe(input, deadlineMs) {
+        async probe(input, deadlineMs, includeChapters) {
             calls.deadlineMs = deadlineMs;
             calls.probe.push({
+                includeChapters,
                 input: new Uint8Array(await new Response(input).arrayBuffer()),
             });
             return (
@@ -225,6 +226,7 @@ test("runs ffprobe against the downloaded input and parses its JSON output", asy
 
     assert.equal(execCalls[1].command[0], "timeout");
     assert.equal(execCalls[1].command[3], "ffprobe");
+    assert.equal(execCalls[1].command.includes("-show_chapters"), false);
     assert.equal(execCalls[1].options.cwd, "/work");
     assert.deepEqual(result, {
         ok: true,
@@ -234,6 +236,14 @@ test("runs ffprobe against the downloaded input and parses its JSON output", asy
         },
         stderr: "",
     });
+
+    await runFfprobe(
+        runtime,
+        new Blob([new Uint8Array([1, 2, 3])]).stream(),
+        Date.now() + 1_000,
+        true,
+    );
+    assert.ok(execCalls[3].command.includes("-show_chapters"));
 });
 
 test("does not start an unbounded input write after the container deadline", async () => {
@@ -672,6 +682,7 @@ test("probes public HTTPS media and returns ffprobe metadata", async () => {
         format: { duration: "1.5" },
         streams: [],
     });
+    assert.equal(calls.probe[0].includeChapters, false);
     assert.deepEqual(calls.probe[0].input, new Uint8Array([1, 2, 3]));
     assert.equal(calls.destroy, 1);
     assert.equal(calls.run.length, 0);
@@ -681,6 +692,33 @@ test("probes public HTTPS media and returns ffprobe metadata", async () => {
     assert.equal(response.headers.get(MCP_USAGE_HEADERS.tool), "probeMedia");
     assert.equal(response.headers.get(MCP_USAGE_HEADERS.status), "200");
     assert.ok(Number(response.headers.get(MCP_USAGE_HEADERS.cost)) >= 0);
+    await client.close();
+});
+
+test("probeMedia can request chapter boundaries and titles", async () => {
+    const chapters = [
+        {
+            start_time: "0.000000",
+            end_time: "3.500000",
+            tags: { title: "Intro" },
+        },
+    ];
+    const { calls, env, worker } = createHarness({
+        probeResult: { ok: true, info: { chapters } },
+    });
+    const client = await connect(worker, env, calls);
+    const result = await client.callTool({
+        name: "probeMedia",
+        arguments: { source: SOURCE, includeChapters: true },
+    });
+    assert.equal(calls.probe[0].includeChapters, true);
+    assert.deepEqual(JSON.parse(result.content[0].text).chapters, chapters);
+    const invalid = await client.callTool({
+        name: "probeMedia",
+        arguments: { source: SOURCE, includeChapters: "false" },
+    });
+    assert.equal(invalid.isError, true);
+    assert.equal(calls.sourceFetches.length, 1);
     await client.close();
 });
 

@@ -20,12 +20,12 @@ export class FfmpegContainer extends Container {
         );
     }
 
-    async probe(input, deadlineMs) {
+    async probe(input, deadlineMs, includeChapters) {
         const runtime = this.ctx.container;
         if (!runtime.running) {
             await this.start({ enableInternet: false });
         }
 
-        return runFfprobe(runtime, input, deadlineMs);
+        return runFfprobe(runtime, input, deadlineMs, includeChapters);
     }
 }

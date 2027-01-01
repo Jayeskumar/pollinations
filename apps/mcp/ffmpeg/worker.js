@@ -197,7 +197,8 @@ async function probeTool(params, env, dependencies, reportUsage) {
         env,
         dependencies,
         reportUsage,
-        (container, [input], deadlineMs) => container.probe(input, deadlineMs),
+        (container, [input], deadlineMs) =>
+            container.probe(input, deadlineMs, params.includeChapters),
     );
 
     return {
@@ -322,6 +323,12 @@ function buildServer(env, dependencies, reportUsage) {
                 source: sourceUrl.describe(
                     "Public HTTPS URL of the media to inspect.",
                 ),
+                includeChapters: z
+                    .boolean()
+                    .default(false)
+                    .describe(
+                        "Also return embedded chapters, with start_time and end_time in seconds and tags such as title when available.",
+                    ),
             }),
         },
         (params) => probeTool(params, env, dependencies, reportUsage),

@@ -113,7 +113,12 @@ export async function runFfmpeg(
     return { ok: true, output: output.readable, bytes, stderr };
 }
 
-export async function runFfprobe(runtime, input, deadlineMs) {
+export async function runFfprobe(
+    runtime,
+    input,
+    deadlineMs,
+    includeChapters = false,
+) {
     const saveError = await saveInputs(runtime, [input], deadlineMs);
     if (saveError) return { ok: false, stderr: saveError };
 
@@ -128,6 +133,7 @@ export async function runFfprobe(runtime, input, deadlineMs) {
             "json",
             "-show_format",
             "-show_streams",
+            ...(includeChapters ? ["-show_chapters"] : []),
             `${WORK_DIR}/input0`,
         ],
         { cwd: WORK_DIR },

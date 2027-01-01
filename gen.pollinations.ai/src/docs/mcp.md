@@ -243,7 +243,10 @@ when read during their last 15 days, like other hosted media links.
 `probeMedia` accepts one public HTTPS media URL and returns its `ffprobe`
 format and stream metadata (duration, codec, resolution, bitrate, frame rate)
 as JSON. Use it before `runFfmpeg` to confirm duration or dimensions instead
-of guessing them.
+of guessing them. Set `includeChapters: true` to read the `chapters` array for
+trim points. Each chapter includes `start_time` and `end_time` in seconds,
+plus tags such as `title` when available. Files without chapters return an
+empty array when requested.
 
 ### Exa Search MCP
 
