@@ -100,6 +100,7 @@ for (const modern of [false, true])
                 "url_parse",
                 "levenshtein",
                 "transform_encoding",
+                "shift_subtitles",
                 "text_stats",
                 "time_math",
             ].sort(),
@@ -3610,6 +3611,87 @@ test("transform_encoding rejects incomplete explicit base64 padding", async (t) 
             });
             assert.equal(result.output, "M");
         }
+    }
+});
+
+test("shift_subtitles trims both ends of a clip and keeps multiline captions and CRLF", async (t) => {
+    const client = await clientFor(t);
+    const srt = [
+        "\uFEFF7",
+        "00:00:00,100 --> 00:00:01,000",
+        "before",
+        "",
+        "8",
+        "00:00:00,950 --> 00:00:01,800",
+        "<i>Hello</i>",
+        "世界",
+        "",
+        "9",
+        "00:00:02,200 --> 00:00:04,000",
+        "next",
+        "",
+        "10",
+        "00:00:03,000 --> 00:00:04,100",
+        "after",
+        "",
+    ].join("\r\n");
+    const out = await call(client, "shift_subtitles", {
+        srt,
+        offset_ms: -1000,
+        duration_ms: 2000,
+    });
+    assert.deepEqual(out, {
+        kept: 2,
+        dropped: 2,
+        srt: [
+            "\uFEFF1",
+            "00:00:00,000 --> 00:00:00,800",
+            "<i>Hello</i>",
+            "世界",
+            "",
+            "2",
+            "00:00:01,200 --> 00:00:02,000",
+            "next",
+            "",
+        ].join("\r\n"),
+    });
+});
+
+test("shift_subtitles carries milliseconds across hours without wrapping at midnight", async (t) => {
+    const client = await clientFor(t, true);
+    const srt = "1\n23:59:59,999 --> 24:00:01,250\nLate";
+    const out = await call(client, "shift_subtitles", { srt, offset_ms: 1 });
+    assert.equal(out.srt, "1\n24:00:00,000 --> 24:00:01,251\nLate\n");
+    assert.deepEqual(
+        await call(client, "shift_subtitles", {
+            srt,
+            duration_ms: 1000,
+            offset_ms: 0,
+        }),
+        { kept: 0, dropped: 1, srt: "" },
+    );
+});
+
+test("shift_subtitles rejects malformed cues even when outside the requested clip", async (t) => {
+    const client = await clientFor(t);
+    const srt = "1\n00:00:00,000 --> 00:00:01,000\nLine";
+    for (const bad of [
+        { srt: "   " },
+        { srt: srt.replace("01,000", "00,000") },
+        { srt: srt.replace("01,000", "61,000") },
+        { srt: srt.replace(" --> ", " -> ") },
+        { srt: srt.replace("Line", "") },
+        { srt: `${srt}\n\n2\ninvalid\nX` },
+        { srt: `${srt}\n2\n00:00:02,100 --> 00:00:04,100\nOops` },
+        { duration_ms: 0 },
+        { offset_ms: 1.2 },
+        { srt: "z".repeat(64001) },
+    ]) {
+        const result = await client.callTool({
+            name: "shift_subtitles",
+            arguments: { srt, offset_ms: -3000, ...bad },
+        });
+        assert.equal(result.isError, true);
     }
 });
 
