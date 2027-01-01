@@ -89,6 +89,7 @@ for (const modern of [false, true])
                 "add_business_days",
                 "iso_week",
                 "distance_between",
+                "image_fit",
                 "convert_color",
                 "inverse_planar_arm",
                 "next_rrule_runs",
@@ -2475,6 +2476,73 @@ test("distance_between treats equivalent spherical coordinates as the same point
         assert.equal(data.kilometers, 0);
         assert.equal(data.initial_bearing_degrees, 0);
         assert.equal(data.compass, "N");
+    }
+});
+
+test("image_fit separates the source crop from the destination placement", async (t) => {
+    const client = await clientFor(t);
+    const input = {
+        source: { width: 1920, height: 1080 },
+        target: { width: 600, height: 600 },
+    };
+    const full = { x: 0, y: 0, width: 600, height: 600 };
+    assert.deepEqual(
+        await call(client, "image_fit", { ...input, mode: "cover" }),
+        {
+            crop: { x: 420, y: 0, width: 1080, height: 1080 },
+            placement: full,
+        },
+    );
+    assert.deepEqual(
+        await call(client, "image_fit", {
+            ...input,
+            mode: "contain",
+            align_y: 1,
+        }),
+        {
+            crop: { x: 0, y: 0, width: 1920, height: 1080 },
+            placement: { x: 0, y: 262, width: 600, height: 338 },
+        },
+    );
+    const right = await call(client, "image_fit", {
+        ...input,
+        mode: "cover",
+        align_x: 1,
+    });
+    assert.equal(right.crop.x, 840);
+});
+
+test("image_fit keeps thin images visible and validates pixel dimensions and anchors", async (t) => {
+    const client = await clientFor(t, true);
+    const input = {
+        source: { width: 1, height: 4000 },
+        target: { width: 2, height: 3 },
+        mode: "contain",
+    };
+    assert.deepEqual((await call(client, "image_fit", input)).placement, {
+        x: 1,
+        y: 0,
+        width: 1,
+        height: 3,
+    });
+    const top = await call(client, "image_fit", {
+        ...input,
+        mode: "cover",
+        align_y: 0,
+    });
+    assert.deepEqual(top.crop, { x: 0, y: 0, width: 1, height: 2 });
+    for (const invalid of [
+        { align_y: 1.1 },
+        { align_x: -1 },
+        { source: { width: 0, height: 3 } },
+        { target: { width: 2.5, height: 3 } },
+        { mode: "stretch" },
+    ]) {
+        const result = await client.callTool({
+            name: "image_fit",
+            arguments: { ...input, ...invalid },
+        });
+        assert.equal(result.isError, true);
     }
 });
 
