@@ -15,6 +15,7 @@ import { openLibraryTools } from "./tools/openlibrary.js";
 import { preprintTools } from "./tools/preprint.js";
 import { pubChemTools } from "./tools/pubchem.js";
 import { rfcTools } from "./tools/rfc.js";
+import { rorTools } from "./tools/ror.js";
 import { uniProtTools } from "./tools/uniprot.js";
 import { wikidataTools } from "./tools/wikidata.js";
 import { wikipediaTools } from "./tools/wikipedia.js";
@@ -34,6 +35,7 @@ const handler = () =>
                 ...wikisourceTools,
                 ...wiktionaryTools,
                 ...rfcTools,
+                ...rorTools,
                 ...wikidataTools,
                 ...europePmcTools,
                 ...federalRegisterTools,

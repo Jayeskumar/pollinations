@@ -113,6 +113,93 @@ test("lookup_isbn reports an ISBN the catalogue does not hold", async (t) => {
     assert.match(res.content[0].text, /no record/);
 });
 
+test("ror_affiliation separates the registry's chosen match from suggestions", async (t) => {
+    const affiliation = "Computing & Systems, Stanford University, California";
+    const suggestion = {
+        chosen: false,
+        score: 1,
+        organization: {
+            id: "https://ror.org/00pjdza24",
+            names: [{ types: ["ror_display"], value: "Another institution" }],
+        },
+    };
+    const match = {
+        chosen: true,
+        organization: {
+            id: "https://ror.org/00f54p054",
+            names: [
+                { types: ["acronym"], value: "SU" },
+                {
+                    types: ["ror_display", "label"],
+                    value: "Stanford University",
+                },
+            ],
+            locations: [
+                { geonames_details: { name: "Stanford", country_code: "US" } },
+            ],
+        },
+    };
+    const items = [suggestion, suggestion, match];
+    mock.method(globalThis, "fetch", async (url, options) => {
+        const target = new URL(url);
+        assert.equal(target.origin, "https://api.ror.org");
+        assert.equal(target.pathname, "/v2/organizations");
+        assert.deepEqual(
+            [...target.searchParams],
+            [["affiliation", affiliation]],
+        );
+        assert.equal(new Headers(options.headers).has("authorization"), false);
+        return Response.json({ items });
+    });
+    const c = await client(t, true);
+    const lookup = async () =>
+        value(
+            await call(c, "ror_affiliation", {
+                affiliation: ` ${affiliation} `,
+                limit: 1,
+            }),
+        );
+    const result = await lookup();
+    assert.deepEqual(result.match, {
+        id: match.organization.id,
+        name: "Stanford University",
+        city: "Stanford",
+        country_code: "US",
+    });
+    assert.deepEqual(result.alternatives, [
+        {
+            id: suggestion.organization.id,
+            name: "Another institution",
+            city: null,
+            country_code: null,
+        },
+    ]);
+    items.pop();
+    assert.equal((await lookup()).match, null);
+    items.length = 0;
+    assert.deepEqual(await lookup(), { match: null, alternatives: [] });
+});
+
+test("ror_affiliation rejects invalid inputs and malformed registry data", async (t) => {
+    const c = await client(t);
+    const fetch = mock.method(globalThis, "fetch", async () =>
+        Response.json({ items: [{ chosen: true }] }),
+    );
+    for (const args of [
+        { affiliation: " " },
+        { affiliation: "x".repeat(301) },
+        { affiliation: "A", limit: 6 },
+    ]) {
+        assert.equal((await call(c, "ror_affiliation", args)).isError, true);
+    }
+    assert.equal(fetch.mock.callCount(), 0);
+    const malformed = await call(c, "ror_affiliation", {
+        affiliation: "Stanford University",
+    });
+    assert.equal(malformed.isError, true);
+    assert.match(malformed.content[0].text, /Invalid ROR/);
+});
+
 test("RFC tools distinguish Datatracker modification time from publication and extract body sections after the contents", async (t) => {
     mock.method(globalThis, "fetch", async (input, init) => {
         const url = new URL(input);
@@ -909,6 +996,7 @@ for (const modern of [false, true]) {
                 "wiktionary_define",
                 "rfc_search",
                 "rfc_metadata",
+                "ror_affiliation",
                 "rfc_section",
                 "search_entities",
                 "get_entity",
