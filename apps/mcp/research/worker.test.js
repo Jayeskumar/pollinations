@@ -917,6 +917,7 @@ for (const modern of [false, true]) {
                 "arxiv_search",
                 "arxiv_paper",
                 "nasa_image_search",
+                "cleveland_art_images",
                 "get_indicator_data",
                 "list_countries",
                 "lookup_isbn",
@@ -1299,6 +1300,95 @@ test("preprint_lookup supports medRxiv and rejects bad or missing DOIs", async (
     });
     assert.equal(malformed.isError, true);
     assert.match(malformed.content[0].text, /unexpected response/);
+});
+
+test("cleveland_art_images requests reusable images and keeps the museum citation", async (t) => {
+    const query = "Monet & Renoir";
+    const cdn = "https://openaccess-cdn.clevelandart.org/1958.39";
+    const web = { url: `${cdn}/1958.39_web.jpg` };
+    const print = { url: `${cdn}/1958.39_print.jpg` };
+    const painting = {
+        title: "The Red Kerchief",
+        creation_date: "c. 1868–73",
+        accession_number: "1958.39",
+        share_license_status: "CC0",
+        tombstone: "Claude Monet. The Cleveland Museum of Art, 1958.39",
+        images: { web, print },
+    };
+    mock.method(globalThis, "fetch", async (url, options) => {
+        const target = new URL(url);
+        assert.equal(target.origin, "https://openaccess-api.clevelandart.org");
+        assert.equal(target.pathname, "/api/artworks");
+        assert.equal(target.searchParams.get("q"), query);
+        assert.equal(target.searchParams.get("cc0"), "1");
+        assert.equal(target.searchParams.get("has_image"), "1");
+        assert.equal(target.searchParams.get("limit"), "2");
+        assert.ok(
+            target.searchParams.get("fields").includes("share_license_status"),
+        );
+        assert.equal(new Headers(options.headers).has("authorization"), false);
+        return Response.json({
+            data: [
+                { ...painting, share_license_status: "Copyrighted" },
+                { ...painting, images: null },
+                {
+                    ...painting,
+                    images: {
+                        web: {
+                            url: "https://openaccess-cdn.clevelandart.org.example.org/art",
+                        },
+                    },
+                },
+                painting,
+                { ...painting, images: { web } },
+                painting,
+            ],
+        });
+    });
+    const c = await client(t, true);
+    const result = value(
+        await call(c, "cleveland_art_images", {
+            query: ` ${query} `,
+            limit: 2,
+        }),
+    );
+    assert.equal(result.images.length, 2);
+    assert.deepEqual(result.images[0], {
+        title: painting.title,
+        creation_date: painting.creation_date,
+        citation: painting.tombstone,
+        license: "CC0",
+        page_url: "https://clevelandart.org/art/1958.39",
+        image_url: web.url,
+        print_url: print.url,
+    });
+    assert.equal(result.images[1].print_url, null);
+});
+
+test("cleveland_art_images validates before fetching and distinguishes no results from source errors", async (t) => {
+    const c = await client(t);
+    const fetch = mock.method(globalThis, "fetch", async () =>
+        Response.json({ data: [] }),
+    );
+    for (const args of [
+        { query: " " },
+        { query: "x".repeat(201) },
+        { query: "art", limit: 0 },
+        { query: "art", limit: 11 },
+    ])
+        assert.equal(
+            (await call(c, "cleveland_art_images", args)).isError,
+            true,
+        );
+    assert.equal(fetch.mock.callCount(), 0);
+    const lookup = () => call(c, "cleveland_art_images", { query: "art" });
+    assert.deepEqual(value(await lookup()), { images: [] });
+    fetch.mock.mockImplementation(async () =>
+        Response.json({ error: "unavailable" }),
+    );
+    const malformed = await lookup();
+    assert.equal(malformed.isError, true);
+    assert.match(malformed.content[0].text, /Cleveland Museum/);
 });
 
 test("nasa_image_search queries the fixed NASA library endpoint with compact metadata", async (t) => {
