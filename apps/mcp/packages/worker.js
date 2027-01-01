@@ -9,6 +9,7 @@ import { lifecycleTools } from "./tools/lifecycle.js";
 import { nugetTools } from "./tools/nuget.js";
 import { osvTools } from "./tools/osv.js";
 import { packageTools } from "./tools/packages.js";
+import { pypiTools } from "./tools/pypi.js";
 import { spdxTools } from "./tools/spdx.js";
 import { wordpressTools } from "./tools/wordpress.js";
 
@@ -27,6 +28,7 @@ const handler = createMcpHandler(
             ...osvTools,
             ...hfTools,
             ...lifecycleTools,
+            ...pypiTools,
             ...spdxTools,
             ...fdroidTools,
             ...wordpressTools,

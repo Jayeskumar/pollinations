@@ -236,6 +236,7 @@ for (const modern of [false, true])
                 "package_downloads",
                 "package_lookup",
                 "product_lifecycle",
+                "pypi_wheels",
                 "spdx_license",
                 "wordpress_plugin",
             ],
@@ -357,6 +358,117 @@ test("cpan_module rejects malformed responses and invalid module names without e
     });
     assert.equal(rejected.isError, true);
     assert.equal(calls, 1);
+});
+
+test("pypi_wheels filters compressed tags and keeps yanked file metadata", async (t) => {
+    const file = {
+        packagetype: "bdist_wheel",
+        filename:
+            "sample_pkg-1.0-2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        size: 9876,
+        requires_python: ">=3.10",
+        yanked: true,
+        yanked_reason: "broken build",
+    };
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+        assert.equal(url, "https://pypi.org/pypi/sample-pkg/1.0/json");
+        assert.equal(init.headers.Authorization, undefined);
+        assert.equal(init.headers.Cookie, undefined);
+        return Response.json({
+            info: { name: "Sample-Pkg", version: "1.0" },
+            urls: [
+                { packagetype: "sdist", filename: "sample_pkg-1.0.tar.gz" },
+                {
+                    ...file,
+                    filename: "sample_pkg-1.0-py2.py3-none-any.whl",
+                    yanked: false,
+                    yanked_reason: null,
+                },
+                file,
+            ],
+        });
+    });
+    const client = await clientFor(t);
+    const args = { name: "sample-pkg", version: "1.0" };
+    const find = (tag) => call(client, "pypi_wheels", { ...args, tag });
+    const match = await find("cp311-cp311-manylinux2014_x86_64");
+    assert.deepEqual(match, {
+        name: "Sample-Pkg",
+        version: "1.0",
+        registryUrl: "https://pypi.org/project/Sample-Pkg/1.0/#files",
+        hasSource: true,
+        totalWheels: 2,
+        matches: 1,
+        nextOffset: null,
+        wheels: [
+            {
+                filename: file.filename,
+                size: file.size,
+                requiresPython: ">=3.10",
+                yanked: true,
+                yankedReason: "broken build",
+            },
+        ],
+    });
+    assert.equal((await find("py3-none-any")).matches, 1);
+    assert.equal((await find("cp31-cp311-manylinux2014_x86_64")).matches, 0);
+    assert.equal((await find("cp311-abi3-manylinux2014_x86_64")).matches, 0);
+    const first = await call(client, "pypi_wheels", { ...args, limit: 1 });
+    assert.equal(first.matches, 2);
+    assert.equal(first.nextOffset, 1);
+    const second = await call(client, "pypi_wheels", {
+        ...args,
+        offset: first.nextOffset,
+    });
+    assert.deepEqual(second.wheels, match.wheels);
+    assert.equal(second.nextOffset, null);
+});
+
+test("pypi_wheels distinguishes a source-only release from a missing release", async (t) => {
+    t.mock.method(globalThis, "fetch", async () =>
+        Response.json({
+            info: { name: "demo", version: "1.0" },
+            urls: [{ packagetype: "sdist", filename: "demo-1.0.tar.gz" }],
+        }),
+    );
+    const data = await call(await clientFor(t), "pypi_wheels", {
+        name: "demo",
+        version: "1.0",
+    });
+    assert.equal(data.hasSource, true);
+    assert.equal(data.totalWheels, 0);
+    assert.deepEqual(data.wheels, []);
+    assert.equal(data.nextOffset, null);
+});
+
+test("pypi_wheels rejects invalid inputs and malformed release metadata", async (t) => {
+    const fetch = t.mock.method(globalThis, "fetch", async () =>
+        Response.json({ info: { name: "demo", version: "1.0" } }),
+    );
+    const client = await clientFor(t);
+    const check = (overrides) =>
+        client.callTool({
+            name: "pypi_wheels",
+            arguments: { name: "demo", version: "1.0", ...overrides },
+        });
+    for (const args of [
+        { name: "../demo" },
+        { version: "../1" },
+        { tag: "cp311" },
+        { offset: -1 },
+        { limit: 51 },
+    ])
+        assert.equal((await check(args)).isError, true);
+    assert.equal(fetch.mock.callCount(), 0);
+    const bad = await check({});
+    assert.equal(bad.isError, true);
+    assert.match(bad.content[0].text, /unexpected response/);
+    fetch.mock.mockImplementation(
+        async () => new Response("", { status: 404 }),
+    );
+    const missing = await check({});
+    assert.equal(missing.isError, true);
+    assert.match(missing.content[0].text, /HTTP 404/);
 });
 
 test("PyPI exact/latest keeps SPDX license, dependencies, Python and yank information", async (t) => {
