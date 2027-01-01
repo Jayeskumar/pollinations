@@ -6,6 +6,7 @@ import { dockerTools } from "./tools/docker.js";
 import { fdroidTools } from "./tools/fdroid.js";
 import { hfTools } from "./tools/huggingface.js";
 import { lifecycleTools } from "./tools/lifecycle.js";
+import { nodeTools } from "./tools/node.js";
 import { nugetTools } from "./tools/nuget.js";
 import { osvTools } from "./tools/osv.js";
 import { packageTools } from "./tools/packages.js";
@@ -22,6 +23,7 @@ const handler = createMcpHandler(
             ...archLinuxTools,
             ...dockerTools,
             ...cpanTools,
+            ...nodeTools,
             ...nugetTools,
             ...packageTools,
             ...osvTools,

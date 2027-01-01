@@ -45,6 +45,88 @@ async function call(client, name, args) {
     assert.notEqual(result.isError, true, JSON.stringify(result));
     return JSON.parse(result.content[0].text);
 }
+test("node_releases matches a native addon's ABI, range and build before limiting", async (t) => {
+    const release = {
+        version: "v22.14.0",
+        date: "2025-02-11",
+        modules: "127",
+        lts: "Jod",
+        npm: "10.9.2",
+        v8: "12.4.254.21-node.22",
+        files: ["linux-x64", "osx-arm64-tar"],
+    };
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+        assert.equal(url, "https://nodejs.org/dist/index.json");
+        assert.equal(init.headers.Authorization, undefined);
+        assert.equal(init.headers.Cookie, undefined);
+        return Response.json([
+            { ...release, version: "v22.15.0-rc.1" },
+            { ...release, version: "v23.1.0", modules: "131", lts: false },
+            { ...release, version: "v22.17.0", files: ["src"] },
+            { ...release, version: "v22.16.0", modules: "128" },
+            { ...release, version: "v22.13.1" },
+            release,
+        ]);
+    });
+    const client = await clientFor(t);
+    const result = await call(client, "node_releases", {
+        range: "^22.13.0",
+        moduleAbi: 127,
+        artifact: "osx-arm64-tar",
+        limit: 1,
+    });
+    assert.equal(result.total, 2);
+    assert.deepEqual(result.releases, [
+        {
+            version: release.version,
+            date: release.date,
+            moduleAbi: 127,
+            lts: "Jod",
+            npm: release.npm,
+            v8: release.v8,
+            files: release.files,
+        },
+    ]);
+    const exact = await call(client, "node_releases", { range: "22.14.0" });
+    assert.equal(exact.total, 1);
+    assert.equal(exact.releases[0].version, release.version);
+    const lts = await call(client, "node_releases", { ltsOnly: true });
+    assert.equal(lts.total, 4);
+    const missing = await call(client, "node_releases", { range: "20" });
+    assert.deepEqual(missing, { total: 0, releases: [] });
+});
+
+test("node_releases validates filters before fetching and reports index failures", async (t) => {
+    const fetch = t.mock.method(globalThis, "fetch", async () =>
+        Response.json({}),
+    );
+    const client = await clientFor(t);
+    for (const args of [
+        { range: "not a range" },
+        { limit: 51 },
+        { moduleAbi: -1 },
+    ]) {
+        const result = await client.callTool({
+            name: "node_releases",
+            arguments: args,
+        });
+        assert.equal(result.isError, true);
+    }
+    assert.equal(fetch.mock.callCount(), 0);
+    const bad = await client.callTool({ name: "node_releases", arguments: {} });
+    assert.equal(bad.isError, true);
+    assert.match(bad.content[0].text, /unexpected response/);
+    fetch.mock.mockImplementation(
+        async () => new Response("", { status: 503 }),
+    );
+    const unavailable = await client.callTool({
+        name: "node_releases",
+        arguments: {},
+    });
+    assert.equal(unavailable.isError, true);
+    assert.match(unavailable.content[0].text, /HTTP 503/);
+});
+
 test("nuget_package reports both the newest and the newest stable version", async (t) => {
     const versions = [
         ...Array.from({ length: 24 }, (_, i) => ({
@@ -230,6 +312,7 @@ for (const modern of [false, true])
                 "hf_model_info",
                 "hf_search_models",
                 "hf_space_info",
+                "node_releases",
                 "nuget_package",
                 "osv_query",
                 "osv_vulnerability",
